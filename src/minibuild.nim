@@ -108,6 +108,11 @@ type ConfigGLSL * = object
   bin     *:Path= "glslc"
   unsafe  *:ConfigGLSLUnsafe= ConfigGLSLUnsafe()
 #___________________
+type ConfigSystem * = object
+  os   *:string= ""
+  cpu  *:string= ""
+  abi  *:string= ""
+#___________________
 type ConfigDir * = object
   root  *:Path= "."
   bin   *:Path= "bin"
@@ -138,6 +143,7 @@ type Config * = object
   zig    *:ConfigZig    = ConfigZig()
   nonim  *:ConfigNonim  = ConfigNonim()
   glsl   *:ConfigGLSL   = ConfigGLSL()
+  system *:ConfigSystem = ConfigSystem()
   log    *:Report       = Report()
 
 
@@ -495,6 +501,14 @@ func unit_test *(
 #_______________________________________
 # @section Build & Commands
 #_____________________________
+func explicit *(system :ConfigSystem) :bool= system.os.len > 0 or system.cpu.len > 0 or system.abi.len > 0
+#___________________
+func triple *(system :ConfigSystem) :string=
+  let cpu = if system.cpu.len > 0: system.cpu else: "native"
+  let os  = if system.os.len > 0: system.os else: "native"
+  result = cpu & "-" & os
+  if system.abi.len > 0: result.add("-" & system.abi)
+#___________________
 proc command_c (trg :Target) :Command=
   result = minibuild.command(trg.cfg.c.bin)
   result.add(case trg.lang
@@ -518,6 +532,8 @@ proc command_zig (trg :Target) :Command=
   if trg.cfg.zig.cache.len > 0:
     result.add("--cache-dir", trg.cfg.zig.cache)
     result.add("--global-cache-dir", trg.cfg.zig.cache)
+  if trg.cfg.system.explicit(): result.add("-target", trg.cfg.system.triple())
+  if trg.kind == Program: result.add("-freference-trace")
   if trg.cfg.zig.debugger: result.add "-fllvm"
   if trg.has_modules():
     for dep in trg.deps: result.add dep.zig_dep_only()
@@ -544,6 +560,9 @@ proc command_nonim (trg :Target) :Command=
   if trg.cfg.log.level >= ReportMode.verbose: result.add "-v"
   result.add "--binDir:" & trg.outDir()
   result.add "--cacheDir:" & trg.cfg.nonim.cache
+  if trg.cfg.system.os.len  > 0: result.add "--os:"  & trg.cfg.system.os
+  if trg.cfg.system.cpu.len > 0: result.add "--cpu:" & trg.cfg.system.cpu
+  if trg.cfg.system.abi.len > 0: result.add "--abi:" & trg.cfg.system.abi
   var seen :seq[string]
   for dep in trg.deps: nonim_dep_serialize(dep, trg.cfg, result, seen)
   for flag in trg.flags: result.add flag
