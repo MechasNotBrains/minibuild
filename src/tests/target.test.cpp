@@ -76,6 +76,17 @@ int main() {
       expect(trg.src).toBe({"src/main.cpp", root + "/codegen.cpp", root + "/frontend.cpp"});
     });
 
+    it("adds the files of the glob subfolders when the glob is recursive", [] {
+      std::string const root = "bin/.tests/target_globs_recursive";
+      std::filesystem::remove_all(root);
+      for (std::string const name : {"codegen.cpp", "stack/frame.cpp"}) file_write(root + "/" + name, "");
+      minibuild::Target const trg(minibuild::Kind::program, {
+        .src   = {"main.cpp"},
+        .globs = {{.dir = root, .ext = ".cpp", .recursive = true}},
+      });
+      expect(trg.src).toBe({"src/main.cpp", root + "/codegen.cpp", root + "/stack/frame.cpp"});
+    });
+
     it("does not add a globbed file twice", [] {
       std::string const root = "bin/.tests/target_globs_twice";
       std::filesystem::remove_all(root);

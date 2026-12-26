@@ -46,8 +46,9 @@ class Path {
   }
 
   struct glob_args {
-    std::string              cwd      = "";
-    std::vector<std::string> excludes = {};
+    std::string              cwd       = "";
+    bool                     recursive = false;
+    std::vector<std::string> excludes  = {};
   };
 
   static bool glob_skip (
@@ -73,12 +74,19 @@ class Path {
     glob_args const&   arg
   ) {
     std::vector<std::string> result;
-    for (std::filesystem::directory_entry const& entry : std::filesystem::directory_iterator(Path::join(arg.cwd, dir))) {
-      if (!entry.is_regular_file()) continue;
+    std::filesystem::path const root = Path::join(arg.cwd, dir);
+    auto const entry_add = [&] (std::filesystem::directory_entry const& entry) {
+      if (!entry.is_regular_file()) return;
       std::string const name = entry.path().filename().string();
-      if (!Path::extension(name).ends_with(ext)) continue;
-      if (Path::glob_skip(name, arg)) continue;
-      result.push_back(Path::join(dir, name));
+      if (!Path::extension(name).ends_with(ext)) return;
+      if (Path::glob_skip(name, arg)) return;
+      result.push_back(Path::join(dir, std::filesystem::relative(entry.path(), root).string()));
+    };
+    if (arg.recursive) {
+      for (std::filesystem::directory_entry const& entry : std::filesystem::recursive_directory_iterator(root)) entry_add(entry);
+    }
+    if (!arg.recursive) {
+      for (std::filesystem::directory_entry const& entry : std::filesystem::directory_iterator(root)) entry_add(entry);
     }
     std::sort(result.begin(), result.end());
     return result;
@@ -521,9 +529,10 @@ class Arguments {
 // @section Build Target
 //____________________________
 struct Glob {
-  std::string              dir      = "";
-  std::string              ext      = "";
-  std::vector<std::string> excludes = {};
+  std::string              dir       = "";
+  std::string              ext       = "";
+  bool                     recursive = false;
+  std::vector<std::string> excludes  = {};
 };
 
 class Target {
@@ -565,7 +574,7 @@ class Target {
       src.push_back(path);
     }
     for (Glob const& glob : arg.globs) {
-      for (std::string const& path : Path::glob(glob.dir, glob.ext, { .excludes = glob.excludes })) {
+      for (std::string const& path : Path::glob(glob.dir, glob.ext, { .recursive = glob.recursive, .excludes = glob.excludes })) {
         if (std::find(src.begin(), src.end(), path) != src.end()) continue;
         src.push_back(path);
       }

@@ -50,6 +50,14 @@ int main() {
       expect(minibuild::Path::glob("qvm", ".test.cpp", {.cwd = root})).toBe({"qvm/codegen.test.cpp"});
     });
 
+    it("returns the files of every subfolder when recursive is set", [] {
+      std::string const root = "bin/.tests/path_glob_recursive";
+      std::filesystem::remove_all(root);
+      std::filesystem::create_directories(root + "/stack/deep");
+      for (std::string const name : {"codegen.cpp", "codegen.test.cpp", "stack/frame.cpp", "stack/deep/slot.cpp"}) std::ofstream(root + "/" + name) << "";
+      expect(minibuild::Path::glob(root, ".cpp", {.recursive = true, .excludes = {".test.cpp"}})).toBe({root + "/codegen.cpp", root + "/stack/deep/slot.cpp", root + "/stack/frame.cpp"});
+    });
+
     it("returns nothing for a folder without matching files", [] {
       std::string const root = "bin/.tests/path_glob_empty";
       std::filesystem::remove_all(root);
