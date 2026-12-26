@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@heysokam/minibuild",
+  "version": "0.0.0",
+  "description": "mini.build | Proving that buildsystems can be Minimal",
+  "license": "MPL-2.0",
+  "author": {
+    "name": "Ivan Mar (sOkam!)",
+    "url": "https://codeberg.org/heysokam"
+  },
+  "homepage": "https://github.com/MechasNotBrains/minibuild",
+  "bugs": {
+    "url": "https://github.com/MechasNotBrains/minibuild/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MechasNotBrains/minibuild.git"
+  },
+  "type": "module",
+  "main": "src/minibuild.ts",
+  "scripts": {
+    "test": "bun test src/tests",
+    "check": "bun check:errors && bun check:syntax",
+    "check:errors": "bun x tsc --noEmit",
+    "check:syntax": "bun x eslint . --max-warnings 0 --report-unused-disable-directives"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@types/bun": "latest",
+    "eslint": "^9.22.0",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1"
+  },
+  "dependencies": {
+    "@types/node": "^25.6.2"
+  }
+}
