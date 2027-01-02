@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 #if defined(_WIN32)
@@ -284,6 +285,8 @@ class System {
 
   bool cross () const { return triple.has_value(); }
 
+  unsigned threads () const { return std::max(1u, std::thread::hardware_concurrency()); }
+
   std::vector<std::string> flags () const {
     std::vector<std::string> result;
     if (!triple.has_value()) return result;
@@ -526,6 +529,62 @@ class Arguments {
 
 
 //______________________________________
+// @section Dependency
+//____________________________
+struct Dependency {
+  struct create_args {
+    std::string                src    = "src";
+    std::optional<std::string> branch = std::nullopt;
+    std::vector<Dependency>    deps   = {};
+  };
+
+  std::string                name;
+  std::string                url;
+  std::string                src;
+  std::optional<std::string> branch;
+  std::vector<Dependency>    deps;
+
+  static Dependency create (
+    std::string const& dep_name,
+    std::string const& dep_url,
+    create_args const& arg
+  ) {
+    return Dependency{ .name = dep_name, .url = dep_url, .src = arg.src, .branch = arg.branch, .deps = arg.deps };
+  }
+
+  std::string path (
+    Config const& cfg
+  ) const {
+    return Path::join(cfg.dir.lib, name);
+  }
+
+  std::string path_src (
+    Config const& cfg
+  ) const {
+    return Path::join(path(cfg), src);
+  }
+
+  Command download_command (
+    Config const& cfg
+  ) const {
+    Command result({ "git", "clone" });
+    if (branch.has_value()) result.add_many({ "-b", *branch });
+    result.add_many({ "--recurse-submodules", url, path(cfg) });
+    return result;
+  }
+
+  void download (
+    Config const& cfg
+  ) const {
+    for (Dependency const& sub : deps) sub.download(cfg);
+    if (std::filesystem::exists(path(cfg))) return;
+    Log::info("Downloading dependency: " + name + " ...");
+    download_command(cfg).run();
+  }
+};
+
+
+//______________________________________
 // @section Build Target
 //____________________________
 struct Glob {
@@ -543,7 +602,8 @@ class Target {
     std::vector<std::string>   src    = {};
     std::vector<Glob>          globs  = {};
     std::optional<Config>      cfg    = std::nullopt;
-    Flags                      flags  = {};
+    std::optional<Flags>       flags  = std::nullopt;
+    std::vector<Dependency>    deps   = {};
     std::optional<Language>    lang   = std::nullopt;
     std::optional<System>      system = std::nullopt;
   };
@@ -554,6 +614,7 @@ class Target {
   std::string              trg;
   std::vector<std::string> src;
   Flags                    flags;
+  std::vector<Dependency>  deps;
   System                   system;
 
   Target (
@@ -565,7 +626,8 @@ class Target {
     , cfg(arg.cfg.value_or(Config{}))
     , trg()
     , src()
-    , flags(arg.flags)
+    , flags()
+    , deps(arg.deps)
     , system(arg.system.value_or(System::host())) {
     if (arg.src.empty()) throw std::runtime_error("a target needs at least one source file");
     for (std::string const& source : arg.src) {
@@ -580,7 +642,8 @@ class Target {
       }
     }
     trg  = arg.trg.has_value() ? *arg.trg : Path::name(arg.src.front());
-    lang = arg.lang.has_value() ? *arg.lang : Languages::identify(src);
+    lang  = arg.lang.has_value() ? *arg.lang : Languages::identify(src);
+    flags = arg.flags.has_value() ? *arg.flags : Flags({ .compile = Flags::defaults(lang) });
   }
 
   static Target create_withEntry (
@@ -643,7 +706,8 @@ class Target {
     Command           result({ compiler() });
     result.add_many(system.flags());
     result.add_many({ "-I", Path::join(cfg.dir.lib, "") });
-    result.add_many(Flags::defaults(lang));
+    for (Dependency const& dep : deps) result.add_many({ "-I", dep.path_src(cfg) });
+    if (kind == Kind::dynamic) result.add("-fPIC");
     result.add_many(flags.both);
     result.add_many(flags.compile);
     result.add_many({ "-MD", "-MF", object + ".d", "-c", source, "-o", object });
@@ -704,6 +768,7 @@ class Target {
     if (system.triple.has_value()) cfg.dir.sub = Path::join(*system.triple, cfg.dir.sub);
     Log::info(message_build());
     paths_create();
+    for (Dependency const& dep : deps) dep.download(cfg);
     if (kind == Kind::object) {
       object_build(src.front());
       Log::info("Done building.");
@@ -730,6 +795,13 @@ inline Target program (
   Target::create_args const& arg
 ) {
   return Target::program_create(entry, arg);
+}
+
+inline Target dynamic (
+  std::string const&         entry,
+  Target::create_args const& arg
+) {
+  return Target::dynamic_create(entry, arg);
 }
 
 inline Target unit_test (
