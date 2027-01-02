@@ -3,6 +3,7 @@
 //:_____________________________________________________________
 #include <minitest.hpp>
 #include <string>
+#include <thread>
 #include "../minibuild.hpp"
 
 using unittest::describe;
@@ -57,6 +58,18 @@ int main() {
 
     it("is the operating system of the host", [] {
       expect(minibuild::System::host().name()).toBe("linux");
+    });
+  });
+
+  describe("System.threads", [] {
+    it("is the number of hardware threads of the host", [] {
+      unsigned const hardware = std::thread::hardware_concurrency();
+      if (hardware == 0) return;
+      expect(minibuild::System::host().threads()).toBe(hardware);
+    });
+
+    it("is at least one", [] {
+      expect(minibuild::System::host().threads() >= 1).toBe(true);
     });
   });
 

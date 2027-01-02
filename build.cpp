@@ -11,7 +11,7 @@ int main () {
   // Configuration
   minibuild::Config cfg;
   cfg.dir.bin = "./bin/.tests";
-  minibuild::Flags const flags({.compile = {"-isystem", "bin/.lib/minitest/src"}});
+  minibuild::Flags const flags = minibuild::Flags({.compile = minibuild::Flags::defaults(minibuild::Language::cpp)}).merge({.compile = {"-isystem", "bin/.lib/minitest/src"}});
   //__________________
   // Unit Tests
   for (std::string const& file : minibuild::Path::glob("tests", ".cpp", {.cwd= cfg.dir.src})) {

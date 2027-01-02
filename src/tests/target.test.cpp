@@ -102,12 +102,28 @@ int main() {
       expect(minibuild::Target(minibuild::Kind::program, {.src = {"main.c"}}).lang == minibuild::Language::c).toBe(true);
     });
 
-    it("has no flags of its own when no flags are given", [] {
-      expect(minibuild::Target(minibuild::Kind::program, {.src = {"main.cpp"}}).flags.compile).toBe({});
+    it("uses the flags of its language when no flags are given", [] {
+      expect(minibuild::Target(minibuild::Kind::program, {.src = {"main.c"}}).flags.compile).toBe(minibuild::Flags::defaults(minibuild::Language::c));
+    });
+
+    it("uses only the given flags in place of the flags of its language", [] {
+      minibuild::Target const trg(minibuild::Kind::program, {.src = {"main.cpp"}, .flags = minibuild::Flags({.both = {"-pthread"}, .compile = {"-std=c++23", "-Wall"}, .link = {"-lm"}})});
+      expect(trg.flags.both).toBe({"-pthread"});
+      expect(trg.flags.compile).toBe({"-std=c++23", "-Wall"});
+      expect(trg.flags.link).toBe({"-lm"});
     });
 
     it("keeps the given flags", [] {
       expect(minibuild::Target(minibuild::Kind::program, {.src = {"main.cpp"}, .flags = minibuild::Flags({.compile = {"-O2"}})}).flags.compile).toBe({"-O2"});
+    });
+
+    it("has no dependencies when none are given", [] {
+      expect(minibuild::Target(minibuild::Kind::program, {.src = {"main.cpp"}}).deps.empty()).toBe(true);
+    });
+
+    it("keeps the given dependencies", [] {
+      minibuild::Target const trg(minibuild::Kind::program, {.src = {"main.cpp"}, .deps = {minibuild::Dependency::create("dep", "url", {})}});
+      expect(trg.deps.at(0).name).toBe("dep");
     });
   });
 
@@ -126,6 +142,14 @@ int main() {
       minibuild::Target const trg = minibuild::program("qvm.cpp", {.src = {"other.cpp"}});
       expect(trg.kind == minibuild::Kind::program).toBe(true);
       expect(trg.src).toBe({"src/qvm.cpp", "src/other.cpp"});
+    });
+  });
+
+  describe("minibuild.dynamic", [] {
+    it("creates a dynamic library with the entry before the other sources", [] {
+      minibuild::Target const trg = minibuild::dynamic("tmove.cpp", {.src = {"other.cpp"}});
+      expect(trg.kind == minibuild::Kind::dynamic).toBe(true);
+      expect(trg.src).toBe({"src/tmove.cpp", "src/other.cpp"});
     });
   });
 
@@ -204,13 +228,38 @@ int main() {
   });
 
   describe("Target.object_command", [] {
-    it("compiles one source into its object with the language defaults, its both and compile flags and a dependency file", [] {
+    it("compiles one source into its object with its both and compile flags and a dependency file", [] {
       minibuild::Target const trg = minibuild::Target::program_create("main.cpp", {.trg = "qvm", .flags = minibuild::Flags({.both = {"-pthread"}, .compile = {"-O2", "-fno-rtti"}, .link = {"-lLLVM"}})});
+      expect(trg.object_command("src/main.cpp").parts).toBe({
+        "clang++", "-I", "bin/.lib", "-pthread", "-O2", "-fno-rtti", "-MD", "-MF", "bin/.cache/minibuild/qvm/src/main.cpp.o.d", "-c", "src/main.cpp", "-o", "bin/.cache/minibuild/qvm/src/main.cpp.o",
+      });
+    });
+
+    it("compiles with the flags of its language when no flags are given", [] {
+      minibuild::Target const trg = minibuild::Target::program_create("main.cpp", {.trg = "qvm"});
       std::vector<std::string> expected = {"clang++", "-I", "bin/.lib"};
       std::vector<std::string> const defaults = minibuild::Flags::defaults(minibuild::Language::cpp);
       expected.insert(expected.end(), defaults.begin(), defaults.end());
-      expected.insert(expected.end(), {"-pthread", "-O2", "-fno-rtti", "-MD", "-MF", "bin/.cache/minibuild/qvm/src/main.cpp.o.d", "-c", "src/main.cpp", "-o", "bin/.cache/minibuild/qvm/src/main.cpp.o"});
+      expected.insert(expected.end(), {"-MD", "-MF", "bin/.cache/minibuild/qvm/src/main.cpp.o.d", "-c", "src/main.cpp", "-o", "bin/.cache/minibuild/qvm/src/main.cpp.o"});
       expect(trg.object_command("src/main.cpp").parts).toBe(expected);
+    });
+
+    it("compiles the sources of a dynamic library as position independent code", [] {
+      minibuild::Target const trg = minibuild::Target::dynamic_create("main.cpp", {.trg = "tmove", .flags = minibuild::Flags({.compile = {"-O2"}})});
+      expect(trg.object_command("src/main.cpp").parts).toBe({
+        "clang++", "-I", "bin/.lib", "-fPIC", "-O2", "-MD", "-MF", "bin/.cache/minibuild/tmove/src/main.cpp.o.d", "-c", "src/main.cpp", "-o", "bin/.cache/minibuild/tmove/src/main.cpp.o",
+      });
+    });
+
+    it("adds the source folder of every dependency to the include paths", [] {
+      minibuild::Target const trg = minibuild::Target::program_create("main.cpp", {
+        .trg   = "qvm",
+        .flags = minibuild::Flags(),
+        .deps  = {minibuild::Dependency::create("one", "url_one", {}), minibuild::Dependency::create("two", "url_two", {.src = "include"})},
+      });
+      expect(trg.object_command("src/main.cpp").parts).toBe({
+        "clang++", "-I", "bin/.lib", "-I", "bin/.lib/one/src", "-I", "bin/.lib/two/include", "-MD", "-MF", "bin/.cache/minibuild/qvm/src/main.cpp.o.d", "-c", "src/main.cpp", "-o", "bin/.cache/minibuild/qvm/src/main.cpp.o",
+      });
     });
 
     it("compiles c sources with clang", [] {
@@ -311,6 +360,40 @@ int main() {
       minibuild::Target trg = minibuild::Target::object_create("value.c", {.cfg = cfg, .flags = minibuild::Flags()});
       trg.build();
       expect(std::filesystem::exists("bin/.tests/target_build_object/bin/value.o")).toBe(true);
+    });
+
+    it("builds a dynamic library into its binary", [] {
+      minibuild::Config const cfg = config_create("bin/.tests/target_build_dynamic");
+      file_write("bin/.tests/target_build_dynamic/src/value.c", "int value_get(void);\nint value_get(void) { return 0; }\nstatic int value_data = 0;\nint* value_data_get(void);\nint* value_data_get(void) { return &value_data; }\n");
+      minibuild::Target trg = minibuild::dynamic("value.c", {.cfg = cfg, .flags = minibuild::Flags()});
+      trg.build();
+      expect(std::filesystem::exists("bin/.tests/target_build_dynamic/bin/value.so")).toBe(true);
+    });
+
+    it("downloads its dependencies and compiles with their headers", [] {
+      std::string const remote = "bin/.tests/target_build_deps_remote";
+      std::filesystem::remove_all(remote);
+      file_write(remote + "/src/value.h", "#define VALUE 0\n");
+      minibuild::Command({"git", "init", "-q", remote}).run();
+      minibuild::Command({"git", "-C", remote, "add", "."}).run();
+      minibuild::Command({"git", "-C", remote, "-c", "user.name=minibuild", "-c", "user.email=minibuild@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"}).run();
+      minibuild::Config cfg = config_create("bin/.tests/target_build_deps");
+      cfg.dir.lib = "bin/.tests/target_build_deps/lib";
+      file_write("bin/.tests/target_build_deps/src/main.c", "#include <value.h>\nint main(void) { return VALUE; }\n");
+      minibuild::Target trg = minibuild::Target::program_create("main.c", {
+        .cfg   = cfg,
+        .flags = minibuild::Flags(),
+        .deps  = {minibuild::Dependency::create("value", std::filesystem::absolute(remote).string(), {})},
+      });
+      trg.build();
+      expect(std::filesystem::exists("bin/.tests/target_build_deps/lib/value/src/value.h")).toBe(true);
+      bool failed = false;
+      try {
+        trg.run();
+      } catch (std::runtime_error const&) {
+        failed = true;
+      }
+      expect(failed).toBe(false);
     });
 
     it("compiles and links nothing when nothing changed", [] {
